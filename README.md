@@ -45,7 +45,7 @@ python -m pip install -e TreeLearn
 
 ## Запуск TreeLearn
 
-Положить входной `.las` или `.laz` файл в `input_files/`, затем запустить:
+Положить входной `.las` или `.laz` файл в `input_files/`, затем запустить (также можно вручную изменить поле DEFAULT_INPUT в run_treelearn_inference.py):
 
 ```cmd
 python run_treelearn_inference.py --input input_files\your_cloud.laz
