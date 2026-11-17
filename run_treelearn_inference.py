@@ -8,7 +8,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_INPUT = ROOT / "input_files" / "new_08_07_2026_2" / "gs100i_2026-07-08-14-58-04_filter_map.laz"
+DEFAULT_INPUT = ROOT / "input_files" / "common" / "fix_cloud.las"
 TREELEARN_DIR = ROOT / "TreeLearn"
 DEFAULT_WEIGHTS = TREELEARN_DIR / "data" / "model_weights" / "model_weights_20241213.pth"
 

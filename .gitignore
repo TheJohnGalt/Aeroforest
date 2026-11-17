@@ -8,6 +8,9 @@ input_files/*
 
 outputs/*
 !outputs/.gitkeep
+!outputs/tree_data_extraction_output/
+outputs/tree_data_extraction_output/*
+!outputs/tree_data_extraction_output/.gitkeep
 
 output/*
 !output/.gitkeep
