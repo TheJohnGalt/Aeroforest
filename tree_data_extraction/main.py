@@ -251,5 +251,7 @@ def plot_slices_points(tree_file_path, slice_thickness=0.3):
 
 if __name__ == "__main__":
     # Пример пакетной обработки отдельных файлов деревьев из TreeLearn.
-    batch = batch_tree_analysis("../outputs/treelearn/fix_cloud/results/individual_trees/completely_inside")
-    np.savetxt("../outputs/tree_data_extraction_output/result___1.csv", batch, delimiter=",", fmt=["%s", "%.2f", "%.2f", "%.2f", "%.2f", "%.2f"], header="file_name,trunk_diameter,crown_diameter,height,x,y", comments="", encoding="utf-8")
+    #batch = batch_tree_analysis("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside")
+    #np.savetxt("../outputs/tree_data_extraction_output/test_res_2.csv", batch, delimiter=",", fmt=["%s", "%.2f", "%.2f", "%.2f", "%.2f", "%.2f"], header="file_name,trunk_diameter,crown_diameter,height,x,y", comments="", encoding="utf-8")
+
+    plot_slices_points("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/41.las")

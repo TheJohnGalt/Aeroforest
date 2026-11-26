@@ -65,7 +65,7 @@ def write_config(config_path: Path, forest_path: Path, weights_path: Path, args:
             "buffer_size_to_determine_edge_trees": 0.3,
         },
         "save_cfg": {
-            "save_formats": ["laz"],
+            "save_formats": ["las"],
             "save_treewise": not args.no_treewise,
             "save_pointwise": args.save_pointwise,
             "return_type": args.return_type,
