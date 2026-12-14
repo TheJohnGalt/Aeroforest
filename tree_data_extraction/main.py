@@ -1,11 +1,14 @@
+import csv
+from tempfile import TemporaryDirectory
+
 import laspy
 import matplotlib.pyplot as plt
 import numpy as np
 from pathlib import Path
-from skimage.measure import ransac, CircleModel
+from skimage.measure import ransac, CircleModel, LineModelND
 from sklearn.cluster import DBSCAN
 from scipy.ndimage import label
-from sklearn.decomposition import PCA
+from scipy.spatial.transform import Rotation
 import copy
 import math
 
@@ -15,7 +18,7 @@ RANSAC_MIN_CHORD_THRESHOLD = 0.3 # порог, задаёт минимально
 TREE_SLICE_DENSITY_THRESHOLD = 10
 TREE_GROUP_HEIGHT_WIDTH_RATIO_THRESHOLD = 1.2 # порог соотношения высоты к ширине облака точек, при котором облако отфильтровывается
 TREE_GROUP_HISTOGRAM_BIN_SIZE = 0.5
-TREE_GROUP_HISTOGRAM_THRESHOLD = 0.05 # порог при котором бин считаеться полным
+TREE_GROUP_HISTOGRAM_THRESHOLD = 0.25 # порог при котором бин считаеться полным
 
 rng = np.random.default_rng()
 
@@ -26,6 +29,54 @@ RANSAC_based_dims = []
 
 mean_based_dims = []
 mean_based_centers = []
+
+def vertical_allign(las):
+    # выравнивает облако точек по вертикальной оси
+    points = np.column_stack(( np.asarray(las.x), np.asarray(las.y), np.asarray(las.z) ))
+
+    model, inliers = ransac(
+        points,
+        LineModelND,
+        min_samples=2,
+        residual_threshold=0.25,
+        max_trials=100
+    )
+
+    angle = np.degrees(np.arccos(np.clip(abs(model.direction[2]), 0, 1)))
+
+    direction = model.direction.copy()
+    
+    if direction[2] < 0:
+        direction = -direction
+
+    rotation, _ = Rotation.align_vectors([0, 0, 1], direction)
+
+    base_pos_x, base_pos_y = bese_position(las=las)
+
+    shift = np.array([base_pos_x, base_pos_y, model.origin[2]])
+
+    rotated_points = rotation.apply(points - model.origin) + shift
+    
+    header = laspy.LasHeader(point_format=3, version="1.2")
+    header.scales = np.array([0.001, 0.001, 0.001])  # Точность до миллиметра
+
+    new_las = laspy.LasData(header)
+    new_las.x = rotated_points[:, 0]
+    new_las.y = rotated_points[:, 1]
+    new_las.z = rotated_points[:, 2]
+
+    new_las.update_header()
+
+    return new_las
+
+def bese_position(las):
+    """Возвращает средние X и Y нижнего среза дерева толщиной 0.3 м."""
+    z = np.asarray(las.z)
+    if z.size == 0:
+        return np.nan, np.nan
+
+    base_mask = z <= z.min() + 0.3
+    return find_centers(np.asarray(las.x)[base_mask], np.asarray(las.y)[base_mask])
 
 def find_closest_n_points(points_initial, n_points):
     closest_point_index = []
@@ -55,7 +106,9 @@ def filter_point_cloud(las):
     new_las.y = filtered_points[:, 1]
     new_las.z = filtered_points[:, 2]
 
-    return las
+    new_las.update_header()
+
+    return new_las
 
 def filter_grouped_trees(las):
     # фильтрует ошибку сегментации, при которой несколько деревьев на краю облака точек могут быть сгруппированы в одно облако
@@ -85,7 +138,7 @@ def vertical_density_histogram(las):
 
     norm_grid = (density_grid - density_grid.min()) / ptp
 
-    norm_grid = np.where(norm_grid > 0.3, 1.0, 0.0)
+    norm_grid = np.where(norm_grid > TREE_GROUP_HISTOGRAM_THRESHOLD, 1.0, 0.0)
 
     grid_map, num_features = label(norm_grid, structure=np.ones((3, 3), dtype=int))
 
@@ -217,6 +270,7 @@ def full_height(las):
 def batch_tree_analysis(folder_path):
     # Колонки результата: имя файла, диаметр ствола, диаметр кроны, полная высота, положение по оси X, положение по оси Y.
     rows = []
+    segmentation_errors = []
 
     for tree_number, las_path in enumerate(sorted(Path(folder_path).glob("*.las")), start=1):
 
@@ -224,7 +278,9 @@ def batch_tree_analysis(folder_path):
 
         las = laspy.read(las_path)
 
+        las = vertical_allign(las)
         las = filter_point_cloud(las)
+
         RANSAC_based_centers.clear()
         RANSAC_based_dims.clear()
         mean_based_centers.clear()
@@ -264,7 +320,14 @@ def batch_tree_analysis(folder_path):
             print(f"tree number {tree_number} of file {las_path.name} done")
 
         else:
+            segmentation_errors.append(las_path.name)
             print(f"возможная ошибка сегментации, файл {las_path.name}")
+
+    errors_path = Path(__file__).resolve().with_name("segmentation_errors.csv")
+    with errors_path.open("w", encoding="utf-8", newline="") as errors_file:
+        writer = csv.writer(errors_file)
+        writer.writerow(["file_name"])
+        writer.writerows((file_name,) for file_name in segmentation_errors)
 
     return np.asarray(rows, dtype=object)
 
@@ -361,7 +424,7 @@ def plot_vertical_density(tree_file_path, pixel_size=0.25):
 
     density_grid = (density_grid - density_grid.min()) / ptp
 
-    density_grid = np.where(density_grid > 0.3, 1.0, 0.0)
+    density_grid = np.where(density_grid > TREE_GROUP_HISTOGRAM_THRESHOLD, 1.0, 0.0)
 
     # Транспонируем матрицу (.T), так как в imshow первая ось — это строки (Y), а вторая — столбцы (X)
     density_grid = density_grid.T
@@ -387,17 +450,52 @@ def plot_vertical_density(tree_file_path, pixel_size=0.25):
     plt.tight_layout()
     plt.show()
 
+def mark_errores(full_forest_path, file_path):
+    """Сохраняет копию леса с treeID=0 для деревьев из CSV и возвращает её путь."""
+    source_path = Path(full_forest_path).resolve()
+    output_path = Path(__file__).resolve().with_name(f"{source_path.stem}_marked{source_path.suffix}")
+    if output_path.resolve() == source_path:
+        raise ValueError("The output path must differ from the input path.")
 
+    error_ids = set()
+    with Path(file_path).open(encoding="utf-8-sig", newline="") as errors_file:
+        rows = csv.DictReader(errors_file)
+        if "file_name" not in (rows.fieldnames or []):
+            raise ValueError("The segmentation errors CSV must contain a file_name column.")
+        for row in rows:
+            file_name = (row["file_name"] or "").strip()
+            tree_id = Path(file_name).stem
+            if not tree_id.isdecimal():
+                raise ValueError(f"Invalid tree file name in CSV line {rows.line_num}: {file_name!r}")
+            error_ids.add(int(tree_id))
+    error_ids = sorted(error_ids)
+
+    with TemporaryDirectory(dir=output_path.parent) as temp_dir:
+        temp_path = Path(temp_dir) / output_path.name
+        with laspy.open(source_path) as reader:
+            if "treeID" not in reader.header.point_format.dimension_names:
+                raise ValueError(f"Missing treeID field in {source_path.name}.")
+            with laspy.open(temp_path, mode="w", header=reader.header) as writer:
+                for points in reader.chunk_iterator(1_000_000):
+                    tree_ids = points["treeID"]
+                    tree_ids[np.isin(tree_ids, error_ids)] = 0
+                    writer.write_points(points)
+                if reader.evlrs:
+                    writer.write_evlrs(reader.evlrs)
+        temp_path.replace(output_path)
+
+    return output_path
 
 if __name__ == "__main__":
+    pass
     # Пример пакетной обработки отдельных файлов деревьев из TreeLearn.
-    batch = batch_tree_analysis("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside")
-    np.savetxt("../outputs/tree_data_extraction_output/test_res_2.csv", batch, delimiter=",", fmt=["%s", "%.2f", "%.2f", "%.2f", "%.2f", "%.2f"], header="file_name,trunk_diameter,crown_diameter,height,x,y", comments="", encoding="utf-8")
+    #batch = batch_tree_analysis("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside")
+    #np.savetxt("../outputs/tree_data_extraction_output/test_res_5.csv", batch, delimiter=",", fmt=["%s", "%.2f", "%.2f", "%.2f", "%.2f", "%.2f"], header="file_name,trunk_diameter,crown_diameter,height,x,y", comments="", encoding="utf-8")
 
-    #las = laspy.read("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/100.las")
+    mark_errores(full_forest_path="D:/Coding/slam/outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/full_forest/gs100i_2026-07-16-15-27-47_filter_map.laz", file_path="segmentation_errors.csv")
 
-    #plot_slices_points("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/179.las")
+    #plot_slices_points("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/146.las")
 
-    #plot_vertical_density("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/179.las", pixel_size=TREE_GROUP_HISTOGRAM_BIN_SIZE)
+    #plot_vertical_density("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/85.las", pixel_size=TREE_GROUP_HISTOGRAM_BIN_SIZE)
 
     #vertical_density_histogram(laspy.read("../outputs/treelearn/gs100i_2026-07-16-15-27-47_filter_map/results/individual_trees/completely_inside/129.las"))
